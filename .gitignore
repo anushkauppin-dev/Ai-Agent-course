@@ -19,4 +19,4 @@ build/
 .next/
 .cache/
 
-/Dockerfile
+/Dockerfile.venv/
