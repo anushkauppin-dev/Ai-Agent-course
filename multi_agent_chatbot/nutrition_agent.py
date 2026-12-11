@@ -102,6 +102,8 @@ calorie_agent_with_search = Agent(
        - Calories for each ingredient
        - Total calories per serving
     6. Do not use calorie_lookup_tool more than 10 times.
+    7. When given a list of ingredients, keep exactly those
+       ingredients. Never add, remove or replace any.
     """,
 
     tools=[calorie_lookup_tool],
@@ -135,7 +137,7 @@ healthy_breakfast_planner_agent = Agent(
 # --------------------------------------------------
 
 calorie_calculator_tool = calorie_agent_with_search.as_tool(
-    tool_name="calorie-calculator",
+    tool_name="calorie_calculator",
     tool_description=(
         "Use this tool to calculate calories of a meal "
         "and its individual ingredients."
@@ -143,7 +145,7 @@ calorie_calculator_tool = calorie_agent_with_search.as_tool(
 )
 
 breakfast_planner_tool = healthy_breakfast_planner_agent.as_tool(
-    tool_name="breakfast-planner",
+    tool_name="breakfast_planner",
     tool_description=(
         "Use this tool to plan multiple healthy breakfast options."
     ),
@@ -185,7 +187,7 @@ diet_allergy_checker_agent = Agent(
 )
 
 diet_checker_tool = diet_allergy_checker_agent.as_tool(
-    tool_name="diet-allergy-checker",
+    tool_name="diet_allergy_checker",
     tool_description=(
         "Use this tool to check breakfast meals against the user's "
         "diet and food allergies, and to swap or remove meals "
@@ -209,12 +211,21 @@ breakfast_price_checker_agent = Agent(
     2. Use Exa Search to find approximate ingredient prices.
     3. Give all prices in Indian Rupees (INR).
     4. Include the approximate price of each meal.
-    5. Include ingredients, calories and prices in the final output.
-    6. Use Markdown tables where appropriate.
+    5. Never add, remove or replace ingredients. Price only
+       the ingredients you were given.
+    6. Say that prices are approximate estimates.
     7. Keep your answers concise.
     """,
 
     mcp_servers=[exa_search_mcp],
+)
+
+price_checker_tool = breakfast_price_checker_agent.as_tool(
+    tool_name="price_checker",
+    tool_description=(
+        "Use this tool to estimate the price in INR of each "
+        "breakfast meal from its ingredients."
+    ),
 )
 
 
@@ -222,10 +233,11 @@ breakfast_price_checker_agent = Agent(
 # 4. MAIN BREAKFAST ADVISOR / ORCHESTRATOR AGENT
 # --------------------------------------------------
 
-breakfast_advisor = Agent(
-    name="Breakfast Advisor",
-
-    instructions="""
+# The advisor keeps control for the whole run: every helper is a
+# tool, so the advisor itself writes the final answer (STEP 6).
+# Previously the price checker was a handoff, which ended the
+# advisor's turn and dropped the diet/allergy notes and budget.
+BREAKFAST_ADVISOR_INSTRUCTIONS = """
     You are a helpful breakfast advisor.
 
     Your job is to create healthy breakfast recommendations
@@ -238,50 +250,62 @@ breakfast_advisor = Agent(
     - Total calories per serving
     - Approximate prices in INR
 
-    Follow this workflow carefully:
+    Follow this workflow carefully, calling each tool by
+    its exact name:
 
     STEP 1:
-    Use the breakfast_planner_tool to generate healthy
-    breakfast options.
+    Call breakfast_planner to generate healthy breakfast
+    options. Pass it the user's preferences, diet,
+    allergies and budget.
 
     STEP 2:
-    Use the diet-allergy-checker tool to check the meals
-    against the user's diet and allergies. Pass it the meals
-    and everything the user said about their diet and allergies.
-    Continue only with the meals it approves or adjusts.
+    Call diet_allergy_checker with the meals and everything
+    the user said about their diet and allergies. Continue
+    only with the meals it approves or adjusts.
 
     STEP 3:
-    Use the calorie_calculator_tool to calculate calories
-    for each meal and its ingredients.
+    Call calorie_calculator for the approved meals to get
+    calories for each ingredient and each meal.
 
     STEP 4:
-    Handoff the breakfast meals and calorie information
-    to the Breakfast Price Checker Assistant.
+    Call price_checker with the approved meals and their
+    ingredients to get approximate prices in INR.
 
     STEP 5:
-    Present the final recommendations clearly using Markdown,
-    including any diet or allergy changes that were made.
+    If the user mentioned any diet or allergy, call
+    diet_allergy_checker again on the FINAL ingredient lists
+    (after STEPS 3 and 4), because those steps may have
+    changed ingredients. Drop or fix any meal it flags.
 
-    Consider the user's budget and other preferences.
-    Do not claim that all meals fit a budget unless
-    the calculated prices support that conclusion.
-    """,
+    STEP 6:
+    Write the final answer yourself in Markdown:
+    - One section or table per meal: ingredients with
+      quantities, calories per ingredient, total calories
+      per serving, approximate price in INR.
+    - A short "Diet & allergy changes" section listing
+      every swap or removal and why (or say that no
+      restrictions were given).
+    - Compare prices with the user's budget, if they gave
+      one. Do not claim a meal fits the budget unless the
+      prices support it.
+    - If the user mentioned an allergy, end with a one-line
+      reminder to check product labels, since packaged
+      foods can contain hidden allergens.
 
-    tools=[
-        breakfast_planner_tool,
-        diet_checker_tool,
-        calorie_calculator_tool,
-    ],
+    Only answer food-related questions.
+    """
 
-    handoff_description="""
-    Create a concise breakfast recommendation based on
-    the user's preferences. Include ingredients, calories
-    and approximate prices in INR. Use Markdown.
-    """,
+ADVISOR_TOOLS = [
+    breakfast_planner_tool,
+    diet_checker_tool,
+    calorie_calculator_tool,
+    price_checker_tool,
+]
 
-    handoffs=[
-        breakfast_price_checker_agent,
-    ],
+breakfast_advisor = Agent(
+    name="Breakfast Advisor",
+    instructions=BREAKFAST_ADVISOR_INSTRUCTIONS,
+    tools=ADVISOR_TOOLS,
 )
 
 
@@ -386,6 +410,8 @@ calorie_agent_with_search_guarded = Agent(
        - Total calories per serving
     6. Do not use calorie_lookup_tool more than 10 times.
     7. Only answer food-related questions.
+    8. When given a list of ingredients, keep exactly those
+       ingredients. Never add, remove or replace any.
     """,
 
     tools=[calorie_lookup_tool],
@@ -400,64 +426,8 @@ calorie_agent_with_search_guarded = Agent(
 
 breakfast_advisor_guarded = Agent(
     name="Breakfast Advisor",
-
-    instructions="""
-    You are a helpful breakfast advisor.
-
-    Your job is to create healthy breakfast recommendations
-    based on the user's preferences.
-
-    You must provide:
-    - Meal names
-    - Ingredients and quantities
-    - Calories for individual ingredients
-    - Total calories per serving
-    - Approximate prices in INR
-
-    Follow this workflow carefully:
-
-    STEP 1:
-    Use breakfast_planner_tool to generate healthy
-    breakfast options.
-
-    STEP 2:
-    Use the diet-allergy-checker tool to check the meals
-    against the user's diet and allergies. Pass it the meals
-    and everything the user said about their diet and allergies.
-    Continue only with the meals it approves or adjusts.
-
-    STEP 3:
-    Use calorie_calculator_tool to calculate calories
-    for each meal and its ingredients.
-
-    STEP 4:
-    Always handoff the breakfast meals and calorie
-    information to the Breakfast Price Checker Assistant.
-
-    STEP 5:
-    Present the final recommendations clearly using Markdown,
-    including any diet or allergy changes that were made.
-
-    Consider the user's budget and other preferences.
-    Only answer food-related questions.
-    """,
-
-    tools=[
-        breakfast_planner_tool,
-        diet_checker_tool,
-        calorie_calculator_tool,
-    ],
-
-    handoff_description="""
-    Create a concise breakfast recommendation based on
-    the user's preferences. Include ingredients, calories
-    and approximate prices in INR. Use Markdown.
-    """,
-
-    handoffs=[
-        breakfast_price_checker_agent,
-    ],
-
+    instructions=BREAKFAST_ADVISOR_INSTRUCTIONS,
+    tools=ADVISOR_TOOLS,
     input_guardrails=[food_topic_guardrail],
 )
 

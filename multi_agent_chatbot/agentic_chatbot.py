@@ -1,4 +1,5 @@
 
+import asyncio
 import os
 
 import chainlit as cl
@@ -9,6 +10,7 @@ dotenv.load_dotenv()
 
 from agents import (
     InputGuardrailTripwireTriggered,
+    MaxTurnsExceeded,
     Runner,
     SQLiteSession,
 )
@@ -21,16 +23,48 @@ from nutrition_agent import (
 from openai.types.responses import ResponseTextDeltaEvent
 
 
+# The Exa MCP server object is shared by every user, so connect it
+# once for the whole app instead of once per new chat. Reconnecting
+# it on every chat could break another user's search mid-request.
+_exa_lock = asyncio.Lock()
+_exa_connected = False
+
+# Planner, allergy check, calories, prices, allergy re-check and the
+# final answer take more than the SDK's default of 10 turns.
+MAX_TURNS = 20
+
+
+async def ensure_exa_connected():
+    global _exa_connected
+    async with _exa_lock:
+        if not _exa_connected:
+            await exa_search_mcp.connect()
+            _exa_connected = True
+
+
+async def reset_exa_connection():
+    global _exa_connected
+    async with _exa_lock:
+        try:
+            await exa_search_mcp.cleanup()
+        except Exception:
+            pass
+        _exa_connected = False
+
+
 # Start chatbot session
 @cl.on_chat_start
 async def on_chat_start():
 
-    session = SQLiteSession("conversation_history")
+    # One history per chat; ":memory:" keeps it out of shared files.
+    session = SQLiteSession(cl.context.session.id)
 
     cl.user_session.set("agent_session", session)
 
-    # Connect Exa Search MCP
-    await exa_search_mcp.connect()
+    try:
+        await ensure_exa_connected()
+    except Exception as e:
+        print(f"Exa MCP connection failed: {e!r}")
 
 
 # Handle user messages
@@ -39,16 +73,20 @@ async def on_message(message: cl.Message):
 
     session = cl.user_session.get("agent_session")
 
+    msg = cl.Message(content="")
+
     try:
+
+        # Reconnect if the first attempt failed or a past error reset it
+        await ensure_exa_connected()
 
         # Run the Multi-Agent Breakfast Advisor
         result = Runner.run_streamed(
             breakfast_advisor_guarded,
             message.content,
             session=session,
+            max_turns=MAX_TURNS,
         )
-
-        msg = cl.Message(content="")
 
         async for event in result.stream_events():
 
@@ -89,6 +127,29 @@ async def on_message(message: cl.Message):
 
         await cl.Message(
             content="Sorry! I can only answer food-related questions."
+        ).send()
+
+    except MaxTurnsExceeded:
+
+        await cl.Message(
+            content=(
+                "That request needed too many steps. "
+                "Try asking for fewer meals, or a simpler request."
+            )
+        ).send()
+
+    except Exception as e:
+
+        # Anything else (Exa timeout, OpenAI rate limit, network
+        # error): tell the user instead of leaving a blank message.
+        print(f"\nRun failed: {e!r}")
+        await reset_exa_connection()
+        await cl.Message(
+            content=(
+                "Sorry, something went wrong while preparing your "
+                "breakfast plan (a search or model service may be "
+                "busy). Please try again in a moment."
+            )
         ).send()
 
 
