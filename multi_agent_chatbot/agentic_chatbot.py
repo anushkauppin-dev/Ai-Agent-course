@@ -4,6 +4,9 @@ import os
 import chainlit as cl
 import dotenv
 
+# Load .env before importing nutrition_agent, which reads EXA_API_KEY at import time
+dotenv.load_dotenv()
+
 from agents import (
     InputGuardrailTripwireTriggered,
     Runner,
@@ -16,8 +19,6 @@ from nutrition_agent import (
 )
 
 from openai.types.responses import ResponseTextDeltaEvent
-
-dotenv.load_dotenv()
 
 
 # Start chatbot session
