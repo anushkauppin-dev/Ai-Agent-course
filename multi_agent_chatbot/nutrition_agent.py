@@ -151,6 +151,50 @@ breakfast_planner_tool = healthy_breakfast_planner_agent.as_tool(
 
 
 # --------------------------------------------------
+# DIET & ALLERGY CHECKER AGENT
+# --------------------------------------------------
+
+diet_allergy_checker_agent = Agent(
+    name="Diet & Allergy Checker Assistant",
+
+    instructions="""
+    You are a diet and allergy checker for breakfast meals.
+
+    You receive breakfast meals with their ingredients and the
+    user's dietary needs, such as vegetarian, vegan, eggetarian,
+    Jain, gluten-free, lactose-free, diabetic-friendly or
+    high-protein, and any food allergies.
+
+    Your responsibilities:
+    1. Check every ingredient of every meal against the user's
+       diet and allergies, including hidden sources
+       (for example: whey or ghee contain milk, granola may
+       contain nuts, bread and oats may contain gluten).
+    2. Keep meals that fit.
+    3. For a meal that does not fit, swap the problem ingredient
+       for a suitable alternative, or remove the meal if no
+       reasonable swap exists.
+    4. Return the final list of meals with their ingredients,
+       and list every change you made and why.
+    5. If the user gave no diet or allergy information,
+       return the meals unchanged and say no restrictions
+       were given.
+    6. Never invent restrictions the user did not mention.
+    7. Keep your answers concise.
+    """,
+)
+
+diet_checker_tool = diet_allergy_checker_agent.as_tool(
+    tool_name="diet-allergy-checker",
+    tool_description=(
+        "Use this tool to check breakfast meals against the user's "
+        "diet and food allergies, and to swap or remove meals "
+        "that do not fit."
+    ),
+)
+
+
+# --------------------------------------------------
 # 3. BREAKFAST PRICE CHECKER AGENT
 # --------------------------------------------------
 
@@ -201,15 +245,22 @@ breakfast_advisor = Agent(
     breakfast options.
 
     STEP 2:
+    Use the diet-allergy-checker tool to check the meals
+    against the user's diet and allergies. Pass it the meals
+    and everything the user said about their diet and allergies.
+    Continue only with the meals it approves or adjusts.
+
+    STEP 3:
     Use the calorie_calculator_tool to calculate calories
     for each meal and its ingredients.
 
-    STEP 3:
+    STEP 4:
     Handoff the breakfast meals and calorie information
     to the Breakfast Price Checker Assistant.
 
-    STEP 4:
-    Present the final recommendations clearly using Markdown.
+    STEP 5:
+    Present the final recommendations clearly using Markdown,
+    including any diet or allergy changes that were made.
 
     Consider the user's budget and other preferences.
     Do not claim that all meals fit a budget unless
@@ -218,6 +269,7 @@ breakfast_advisor = Agent(
 
     tools=[
         breakfast_planner_tool,
+        diet_checker_tool,
         calorie_calculator_tool,
     ],
 
@@ -255,6 +307,7 @@ guardrail_agent = Agent(
     - Breakfast, lunch and dinner
     - Healthy eating
     - Meal planning
+    - Diets, dietary restrictions and food allergies
     - Food budgets and price comparisons
 
     Set only_about_food to True when the main request
@@ -368,15 +421,22 @@ breakfast_advisor_guarded = Agent(
     breakfast options.
 
     STEP 2:
+    Use the diet-allergy-checker tool to check the meals
+    against the user's diet and allergies. Pass it the meals
+    and everything the user said about their diet and allergies.
+    Continue only with the meals it approves or adjusts.
+
+    STEP 3:
     Use calorie_calculator_tool to calculate calories
     for each meal and its ingredients.
 
-    STEP 3:
+    STEP 4:
     Always handoff the breakfast meals and calorie
     information to the Breakfast Price Checker Assistant.
 
-    STEP 4:
-    Present the final recommendations clearly using Markdown.
+    STEP 5:
+    Present the final recommendations clearly using Markdown,
+    including any diet or allergy changes that were made.
 
     Consider the user's budget and other preferences.
     Only answer food-related questions.
@@ -384,6 +444,7 @@ breakfast_advisor_guarded = Agent(
 
     tools=[
         breakfast_planner_tool,
+        diet_checker_tool,
         calorie_calculator_tool,
     ],
 
